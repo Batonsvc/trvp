@@ -1,0 +1,83 @@
+services:
+  # База данных PostgreSQL
+  database:
+    image: postgres:${POSTGRES_VERSION:-17-alpine}
+    container_name: ${DB_CONTAINER_NAME:-doctor-schedule-database}
+    environment:
+      POSTGRES_DB: ${DB_NAME:-doctor_schedule_db}
+      POSTGRES_USER: ${DB_USER:-doctor_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change_me}
+      TZ: ${TIMEZONE:-UTC}
+      PGTZ: ${TIMEZONE:-UTC}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-doctor_admin} -d ${DB_NAME:-doctor_schedule_db}"]
+      interval: ${HEALTHCHECK_INTERVAL:-10s}
+      timeout: ${HEALTHCHECK_TIMEOUT:-5s}
+      retries: ${HEALTHCHECK_RETRIES:-5}
+      start_period: 30s
+    restart: ${RESTART_POLICY:-unless-stopped}
+    networks:
+      - doctor-schedule-network
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ${BACKEND_CONTAINER_NAME:-doctor-schedule-backend}
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DB_HOST: ${DB_HOST:-database}
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-doctor_schedule_db}
+      DB_USER: ${DB_USER:-doctor_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-change_me}
+      PORT: ${BACKEND_INTERNAL_PORT:-3000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${BACKEND_PORT:-3000}:${BACKEND_INTERNAL_PORT:-3000}"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:${BACKEND_INTERNAL_PORT:-3000}/health"]
+      interval: ${HEALTHCHECK_INTERVAL:-30s}
+      timeout: ${HEALTHCHECK_TIMEOUT:-10s}
+      retries: ${HEALTHCHECK_RETRIES:-3}
+      start_period: 40s
+    restart: ${RESTART_POLICY:-unless-stopped}
+    networks:
+      - doctor-schedule-network
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:${BACKEND_PORT:-3000}/api/v1}
+    container_name: ${FRONTEND_CONTAINER_NAME:-doctor-schedule-frontend}
+    environment:
+      PORT: 3000
+    ports:
+      - "${FRONTEND_PORT:-80}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: ${RESTART_POLICY:-unless-stopped}
+    networks:
+      - doctor-schedule-network
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  doctor-schedule-network:
+    driver: bridge
